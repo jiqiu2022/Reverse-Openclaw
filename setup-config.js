@@ -15,7 +15,8 @@ const path  = require('path');
 const CONFIG_PATH = '/home/node/.openclaw/openclaw.json';
 const BASE_URL    = (process.env.OPENAI_BASE_URL || '').replace(/\/+$/, '');
 const API_KEY     = process.env.OPENAI_API_KEY   || '';
-const TOKEN       = process.env.OPENCLAW_GATEWAY_TOKEN || 'openclaw-secret-token';
+const TOKEN        = process.env.OPENCLAW_GATEWAY_TOKEN || 'openclaw-secret-token';
+const TG_TOKEN     = process.env.TELEGRAM_BOT_TOKEN    || '';
 // provider 名可通过 OPENCLAW_PROVIDER_NAME 自定义，默认从 URL 推断
 const PROVIDER    = process.env.OPENCLAW_PROVIDER_NAME || (() => {
   if (BASE_URL.includes('minimaxi.com'))  return 'minimax';
@@ -118,6 +119,24 @@ function pickDefault(models) {
   return models.find(filter(false)) || models.find(filter(true)) || models[0];
 }
 
+// ── Telegram 频道配置 ────────────────────────────────────────────────────────
+
+function buildTelegramChannel(botToken) {
+  return {
+    enabled     : true,
+    dmPolicy    : 'pairing',
+    botToken,
+    groupPolicy : 'allowlist',
+    streamMode  : 'partial',
+    actions     : {
+      reactions     : true,
+      sendMessage   : true,
+      deleteMessage : true,
+      sticker       : true,
+    },
+  };
+}
+
 // ── 首次生成完整配置 ────────────────────────────────────────────────────────
 
 async function generateConfig() {
@@ -186,8 +205,9 @@ async function generateConfig() {
       },
     },
     plugins: {
-      entries: { telegram: { enabled: false } },
+      entries: { telegram: { enabled: TG_TOKEN ? true : false } },
     },
+    ...(TG_TOKEN ? { channels: { telegram: buildTelegramChannel(TG_TOKEN) } } : {}),
   };
 
   fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true });
@@ -237,6 +257,23 @@ async function patchConfig() {
       models  : models.length > 0 ? models : [],
     };
     dirty = true;
+  }
+
+  // 同步 Telegram bot token
+  if (TG_TOKEN) {
+    config.channels = config.channels || {};
+    const tg = config.channels.telegram = config.channels.telegram || {};
+    if (tg.botToken !== TG_TOKEN) {
+      Object.assign(tg, buildTelegramChannel(TG_TOKEN));
+      dirty = true;
+    }
+    // 同步 plugin 开关
+    config.plugins = config.plugins || {};
+    config.plugins.entries = config.plugins.entries || {};
+    if (!config.plugins.entries.telegram?.enabled) {
+      config.plugins.entries.telegram = { enabled: true };
+      dirty = true;
+    }
   }
 
   if (dirty) {
