@@ -50,6 +50,9 @@ openclaw/
 | `OPENAI_API_KEY` | 是 | API 密钥 |
 | `OPENCLAW_GATEWAY_TOKEN` | 否 | 访问 Control UI 的令牌，默认 `openclaw-secret-token` |
 | `TELEGRAM_BOT_TOKEN` | 否 | Telegram Bot Token，不填则不启用 Telegram |
+| `GATEWAY_PORT` | 否 | 宿主机 Gateway 端口，默认 18789 |
+| `BRIDGE_PORT` | 否 | 宿主机 Bridge 端口，默认 18790 |
+| `COMPOSE_PROJECT_NAME` | 否 | 多实例隔离用，影响容器名/网络名/卷名/镜像名，默认 `openclaw` |
 
 所有变量在 `.env` 文件中配置，`docker-compose.yml` 会自动读取。
 
@@ -157,14 +160,79 @@ docker exec openclaw ls /app/skills
 
 ---
 
+### 7. 同一台机器运行多个实例（端口/容器/卷冲突）
+
+**症状**：`docker compose up` 报错端口已占用、容器名冲突、或两个实例共用了同一个卷
+
+**根本原因**：默认所有资源名都是 `openclaw`，第二个实例会与第一个冲突
+
+**解决**：在 `.env` 中设置不同的项目名和端口：
+
+```env
+# 第二个实例的 .env
+COMPOSE_PROJECT_NAME=openclaw2
+GATEWAY_PORT=18791
+BRIDGE_PORT=18792
+OPENCLAW_GATEWAY_TOKEN=another-secret-token
+```
+
+这会自动隔离：
+- 容器名：`openclaw2`
+- 网络：`openclaw2-net`
+- 卷：`openclaw2-venv`、`openclaw2-uv-cache`、`openclaw2-npm-global`
+- 镜像：`openclaw2-ubuntu-chrome:latest`
+
+**注意**：镜像 tag 也被隔离，这样 `docker compose up --build` 不会覆盖另一个实例的镜像。
+
+---
+
+### 8. `docker compose` 在 WSL 中执行时路径错误
+
+**症状**：执行 `docker compose down && docker compose up -d` 时报 volume 路径错误，或配置不生效
+
+**原因**：`docker compose` 命令必须在项目目录（含 `docker-compose.yml` 的目录）下执行，且不能用 `docker restart <name>` 代替
+
+**正确做法**：
+```bash
+cd /path/to/openclaw    # 必须 cd 到项目目录
+docker compose down
+docker compose up -d
+```
+
+`docker restart openclaw` 不会重新加载 `.env` 或重新挂载 volume，只是重启进程。
+
+---
+
 ## 重置配置的标准流程
 
 ```bash
-# 在 openclaw/ 目录下执行
+# 在 openclaw/ 目录下执行（必须 cd 到项目目录）
+cd /path/to/openclaw
 rm config/openclaw.json          # 删除旧配置，触发重新生成
 docker compose down && docker compose up -d  # 重启容器
-docker logs -f openclaw          # 观察生成日志
+docker logs -f openclaw          # 观察生成日志（容器名取决于 COMPOSE_PROJECT_NAME）
 ```
+
+---
+
+## Docker Compose volume key 不支持变量插值（已知限制）
+
+`docker-compose.yml` 顶层 `volumes:` 的 **key** 必须是静态字符串，不能用 `${VAR}` 展开。
+只有 `name:` 属性支持变量。
+
+```yaml
+# ❌ 错误（key 不支持变量）
+volumes:
+  ${PROJECT}-venv:
+    name: ${PROJECT}-venv
+
+# ✅ 正确（key 静态，name 用变量）
+volumes:
+  openclaw-venv:
+    name: ${COMPOSE_PROJECT_NAME:-openclaw}-venv
+```
+
+服务的 `volumes:` 引用列表中，要用静态的 key 名（`openclaw-venv`），不是 Docker 卷实际名称。
 
 ---
 

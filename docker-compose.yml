@@ -3,8 +3,8 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-    image: openclaw-ubuntu-chrome:latest
-    container_name: openclaw
+    image: ${COMPOSE_PROJECT_NAME:-openclaw}-ubuntu-chrome:latest
+    container_name: ${COMPOSE_PROJECT_NAME:-openclaw}
     hostname: openclaw
     restart: unless-stopped
 
@@ -13,7 +13,7 @@ services:
 
     # 保障 Chromium/Chrome 在容器内更稳定（避免 /dev/shm 过小导致崩溃）
     shm_size: "2gb"
-    
+
     environment:
       - HOME=/home/node
       - TERM=xterm-256color
@@ -23,7 +23,7 @@ services:
       - OPENAI_API_KEY=${OPENAI_API_KEY}
       - OPENAI_BASE_URL=${OPENAI_BASE_URL}
       - TELEGRAM_BOT_TOKEN=${TELEGRAM_BOT_TOKEN:-}
-    
+
     volumes:
       # ============================================
       # 📁 核心配置目录 (包含所有 OpenClaw 数据)
@@ -89,15 +89,16 @@ services:
     
     ports:
       # Gateway 端口 (Control UI + WebSocket)
-      - "0.0.0.0:18789:18789"
+      # 通过 .env 中的 GATEWAY_PORT 修改宿主机端口，默认 18789
+      - "0.0.0.0:${GATEWAY_PORT:-18789}:18789"
       # Bridge 端口 (ACP 协议)
-      - "0.0.0.0:18790:18790"
-    
+      - "0.0.0.0:${BRIDGE_PORT:-18790}:18790"
+
     networks:
       - openclaw-net
-    
+
     init: true
-    
+
     command:
       - node
       - dist/index.js
@@ -112,13 +113,13 @@ services:
 
 volumes:
   openclaw-venv:
-    name: openclaw-venv
+    name: ${COMPOSE_PROJECT_NAME:-openclaw}-venv
   openclaw-uv-cache:
-    name: openclaw-uv-cache
+    name: ${COMPOSE_PROJECT_NAME:-openclaw}-uv-cache
   openclaw-npm-global:
-    name: openclaw-npm-global
+    name: ${COMPOSE_PROJECT_NAME:-openclaw}-npm-global
 
 networks:
   openclaw-net:
-    name: openclaw-net
+    name: ${COMPOSE_PROJECT_NAME:-openclaw}-net
     driver: bridge
