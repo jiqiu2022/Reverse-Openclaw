@@ -1,0 +1,123 @@
+services:
+  openclaw:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: openclaw-ubuntu-chrome:latest
+    container_name: openclaw
+    hostname: openclaw
+    restart: unless-stopped
+
+    # 以 root 运行，便于自动化部署/系统级命令执行（容器内）
+    user: "0:0"
+
+    # 保障 Chromium/Chrome 在容器内更稳定（避免 /dev/shm 过小导致崩溃）
+    shm_size: "2gb"
+    
+    environment:
+      - HOME=/home/node
+      - TERM=xterm-256color
+      - NODE_ENV=production
+      # 从 .env 文件读取 (参考 .env.example)
+      - OPENCLAW_GATEWAY_TOKEN=${OPENCLAW_GATEWAY_TOKEN:-openclaw-secret-token}
+      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - OPENAI_BASE_URL=${OPENAI_BASE_URL}
+    
+    volumes:
+      # ============================================
+      # 📁 核心配置目录 (包含所有 OpenClaw 数据)
+      # ============================================
+      # 映射到: ~/.openclaw/
+      # 包含:
+      #   - openclaw.json          主配置文件
+      #   - agents/                代理会话数据
+      #   - credentials/           凭证存储
+      #   - telegram/              Telegram 频道数据
+      #   - devices/               设备配置
+      #   - identity/              身份信息
+      #   - cron/                  定时任务
+      #   - config/                额外配置 (mcporter.json 等)
+      #   - exec-approvals.json    执行审批规则
+      - ./config:/home/node/.openclaw
+      
+      # ============================================
+      # 📂 代理工作空间 (Agent Workspace)
+      # ============================================
+      # 包含:
+      #   - AGENTS.md, SOUL.md, IDENTITY.md 等
+      #   - memory/                记忆文件
+      #   - skills/                自定义技能
+      - ./workspace:/home/node/.openclaw/workspace
+      
+      # ============================================
+      # 🐍 Python 虚拟环境 (持久化)
+      # ============================================
+      # uv 创建的全局虚拟环境，安装的包会持久保存
+      - openclaw-venv:/home/node/.venv
+      # uv 缓存目录（加速后续安装）
+      - openclaw-uv-cache:/home/node/.uv-cache
+      
+      # ============================================
+      # 📦 Node.js 全局包目录 (持久化)
+      # ============================================
+      # npm 全局安装的包 (mcporter, MCP servers 等)
+      # 容器重建后保留用户额外安装的 npm 包
+      - openclaw-npm-global:/home/node/.npm-global
+      
+      # ============================================
+      # 🛠️ Skills (双向同步)
+      # ============================================
+      # 官方内置 + 自定义 skills 全部在此目录
+      # 容器内修改立即反映到宿主机，反之亦然
+      - ./skills:/app/skills
+
+      # ============================================
+      # 📦 持久化工作目录 (自动化任务使用)
+      # ============================================
+      # 用于存储脚本、数据、下载文件等
+      # 路径: /data (容器内) -> ./data (宿主机)
+      - ./data:/data
+      
+      # ============================================
+      # 🚀 启动脚本
+      # ============================================
+      - ./entrypoint.sh:/entrypoint.sh:ro
+      - ./setup-config.js:/opt/setup-config.js:ro
+    
+    entrypoint: ["/bin/sh", "/entrypoint.sh"]
+    
+    ports:
+      # Gateway 端口 (Control UI + WebSocket)
+      - "0.0.0.0:18789:18789"
+      # Bridge 端口 (ACP 协议)
+      - "0.0.0.0:18790:18790"
+    
+    networks:
+      - openclaw-net
+    
+    init: true
+    
+    command:
+      - node
+      - dist/index.js
+      - gateway
+      - --bind
+      - lan
+      - --port
+      - "18789"
+      - --token
+      - "${OPENCLAW_GATEWAY_TOKEN:-openclaw-secret-token}"
+      - --verbose
+
+volumes:
+  openclaw-venv:
+    name: openclaw-venv
+  openclaw-uv-cache:
+    name: openclaw-uv-cache
+  openclaw-npm-global:
+    name: openclaw-npm-global
+
+networks:
+  openclaw-net:
+    name: openclaw-net
+    driver: bridge
